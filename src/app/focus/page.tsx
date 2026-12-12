@@ -237,12 +237,18 @@ export default function FocusMode() {
     });
   }, [mappedPixelData, gridDimensions, colorCounts, totalBeadCount, downloadOptions, activeBeadPalette, selectedColorSystem]);
 
+  // 仅在图纸或颜色切换时重新分区，勾选进度时复用已有结果。
+  const allRegions = useMemo(
+    () => mappedPixelData && focusState.currentColor
+      ? getAllConnectedRegions(mappedPixelData, focusState.currentColor)
+      : [],
+    [mappedPixelData, focusState.currentColor]
+  );
+
   // 计算推荐的下一个区域
   const calculateRecommendedRegion = useCallback(() => {
     if (!mappedPixelData || !focusState.currentColor) return { region: null, cell: null };
 
-    // 获取当前颜色的所有连通区域
-    const allRegions = getAllConnectedRegions(mappedPixelData, focusState.currentColor);
     
     // 筛选出未完成的区域
     const incompleteRegions = allRegions.filter(region => 
@@ -303,7 +309,7 @@ export default function FocusMode() {
       region: selectedRegion, 
       cell: centerCell 
     };
-  }, [mappedPixelData, focusState.currentColor, focusState.completedCells, focusState.selectedCell, focusState.guidanceMode]);
+  }, [allRegions, mappedPixelData, focusState.currentColor, focusState.completedCells, focusState.selectedCell, focusState.guidanceMode]);
 
   // 更新推荐区域
   useEffect(() => {
@@ -357,7 +363,10 @@ export default function FocusMode() {
             return mappedPixelData[r]?.[c]?.color === focusState.currentColor;
           }).length;
         
-        newColorProgress[focusState.currentColor].completed = newCompleted;
+        newColorProgress[focusState.currentColor] = {
+          ...newColorProgress[focusState.currentColor],
+          completed: newCompleted
+        };
         
         // 检测颜色是否刚刚完成
         const total = newColorProgress[focusState.currentColor].total;
@@ -530,6 +539,7 @@ export default function FocusMode() {
   }
 
   const currentColorInfo = availableColors.find(c => c.color === focusState.currentColor);
+  const nextColor = availableColors.find(c => c.color !== focusState.currentColor && c.completed < c.total);
   const progressPercentage = currentColorInfo ? 
     Math.round((currentColorInfo.completed / currentColorInfo.total) * 100) : 0;
 
@@ -589,6 +599,10 @@ export default function FocusMode() {
       <ProgressBar 
         progressPercentage={progressPercentage}
         recommendedCell={focusState.recommendedCell}
+        recommendedSize={focusState.recommendedRegion?.length}
+        onLocate={handleLocateRecommended}
+        nextColorName={nextColor?.name}
+        onNextColor={nextColor ? () => handleColorChange(nextColor.color) : undefined}
         colorInfo={currentColorInfo}
       />
 

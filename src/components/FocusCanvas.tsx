@@ -63,6 +63,8 @@ const FocusCanvas: React.FC<FocusCanvasProps> = ({
     // 清空画布
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
 
+    // 先建立索引，避免每个格子都扫描整个推荐区。
+    const highlighted = new Set(recommendedRegion?.map(({ row, col }) => `${row},${col}`));
     // 渲染每个格子
     for (let row = 0; row < gridDimensions.M; row++) {
       for (let col = 0; col < gridDimensions.N; col++) {
@@ -105,9 +107,7 @@ const FocusCanvas: React.FC<FocusCanvasProps> = ({
         }
 
         // 如果是推荐区域的一部分，添加高亮边框
-        const isInRecommendedRegion = recommendedRegion?.some(cell => 
-          cell.row === row && cell.col === col
-        );
+        const isInRecommendedRegion = highlighted.has(cellKey);
         if (isInRecommendedRegion) {
           ctx.strokeStyle = '#ff4444';
           ctx.lineWidth = 3;

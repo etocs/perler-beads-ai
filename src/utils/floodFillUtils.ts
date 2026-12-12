@@ -1,92 +1,58 @@
-import { MappedPixel } from './pixelation';
+import type { MappedPixel } from './pixelation';
 
-// 洪水填充获取连通区域
-export function getConnectedRegion(
-  mappedPixelData: MappedPixel[][],
+type Cell = { row: number; col: number };
+
+// 一轮扫描只创建一份访问表；入栈即标记，任意格子至多入栈一次。
+function collectRegion(
+  grid: MappedPixel[][],
   startRow: number,
   startCol: number,
-  targetColor: string
-): { row: number; col: number }[] {
-  if (!mappedPixelData || !mappedPixelData[startRow] || !mappedPixelData[startRow][startCol]) {
-    return [];
-  }
+  color: string,
+  visited: Uint8Array[]
+): Cell[] {
+  const stack: Cell[] = [];
+  const region: Cell[] = [];
+  const visit = (row: number, col: number) => {
+    const pixel = grid[row]?.[col];
+    if (!pixel || visited[row][col] || pixel.isExternal || pixel.color !== color) return;
+    visited[row][col] = 1;
+    stack.push({ row, col });
+  };
 
-  const M = mappedPixelData.length;
-  const N = mappedPixelData[0].length;
-  const visited = Array(M).fill(null).map(() => Array(N).fill(false));
-  const region: { row: number; col: number }[] = [];
-  
-  // 使用栈实现非递归洪水填充
-  const stack = [{ row: startRow, col: startCol }];
-  
-  while (stack.length > 0) {
-    const { row, col } = stack.pop()!;
-    
-    // 检查边界
-    if (row < 0 || row >= M || col < 0 || col >= N || visited[row][col]) {
-      continue;
-    }
-    
-    const currentCell = mappedPixelData[row][col];
-    
-    // 检查是否是目标颜色且不是外部区域
-    if (!currentCell || currentCell.isExternal || currentCell.color !== targetColor) {
-      continue;
-    }
-    
-    // 标记为已访问
-    visited[row][col] = true;
-    
-    // 添加到区域
-    region.push({ row, col });
-    
-    // 添加相邻像素到栈中
-    stack.push(
-      { row: row - 1, col }, // 上
-      { row: row + 1, col }, // 下
-      { row, col: col - 1 }, // 左
-      { row, col: col + 1 }  // 右
-    );
+  visit(startRow, startCol);
+  while (stack.length) {
+    const cell = stack.pop()!;
+    region.push(cell);
+    const { row, col } = cell;
+    visit(row - 1, col);
+    visit(row + 1, col);
+    visit(row, col - 1);
+    visit(row, col + 1);
   }
-  
   return region;
 }
 
-// 获取所有同颜色的连通区域
-export function getAllConnectedRegions(
-  mappedPixelData: MappedPixel[][],
-  targetColor: string
-): { row: number; col: number }[][] {
-  if (!mappedPixelData || mappedPixelData.length === 0) {
-    return [];
-  }
+export function getConnectedRegion(
+  grid: MappedPixel[][],
+  startRow: number,
+  startCol: number,
+  color: string
+): Cell[] {
+  if (!grid?.[startRow]?.[startCol]) return [];
+  return collectRegion(grid, startRow, startCol, color, grid.map(row => new Uint8Array(row.length)));
+}
 
-  const M = mappedPixelData.length;
-  const N = mappedPixelData[0].length;
-  const visited = Array(M).fill(null).map(() => Array(N).fill(false));
-  const regions: { row: number; col: number }[][] = [];
-
-  for (let row = 0; row < M; row++) {
-    for (let col = 0; col < N; col++) {
-      if (!visited[row][col]) {
-        const currentCell = mappedPixelData[row][col];
-        
-        if (currentCell && !currentCell.isExternal && currentCell.color === targetColor) {
-          const region = getConnectedRegion(mappedPixelData, row, col, targetColor);
-          
-          if (region.length > 0) {
-            regions.push(region);
-            
-            // 标记该区域的所有像素为已访问
-            region.forEach(({ row: r, col: c }) => {
-              visited[r][c] = true;
-            });
-          }
-        }
+export function getAllConnectedRegions(grid: MappedPixel[][], color: string): Cell[][] {
+  if (!grid?.length) return [];
+  const visited = grid.map(row => new Uint8Array(row.length));
+  const regions: Cell[][] = [];
+  grid.forEach((line, row) => {
+    line.forEach((pixel, col) => {
+      if (!visited[row][col] && pixel && !pixel.isExternal && pixel.color === color) {
+        regions.push(collectRegion(grid, row, col, color, visited));
       }
-    }
-  }
-
+    });
+  });
   return regions;
 }
 
@@ -115,10 +81,11 @@ export function getRegionCenter(region: { row: number; col: number }[]): { row: 
   const totalRow = region.reduce((sum, cell) => sum + cell.row, 0);
   const totalCol = region.reduce((sum, cell) => sum + cell.col, 0);
 
-  return {
-    row: Math.floor(totalRow / region.length),
-    col: Math.floor(totalCol / region.length)
-  };
+  // 凹形或空心区域的几何中心可能落在另一种颜色上。返回离中心最近的真实拼豆。
+  const row = totalRow / region.length;
+  const col = totalCol / region.length;
+  const distance = (cell: Cell) => (cell.row - row) ** 2 + (cell.col - col) ** 2;
+  return region.reduce((best, cell) => distance(cell) < distance(best) ? cell : best);
 }
 
 // 根据距离排序区域（用于最近优先的引导模式）
@@ -126,15 +93,11 @@ export function sortRegionsByDistance(
   regions: { row: number; col: number }[][],
   referencePoint: { row: number; col: number }
 ): { row: number; col: number }[][] {
-  return regions.sort((a, b) => {
-    const centerA = getRegionCenter(a);
-    const centerB = getRegionCenter(b);
-    
-    const distanceA = Math.abs(centerA.row - referencePoint.row) + Math.abs(centerA.col - referencePoint.col);
-    const distanceB = Math.abs(centerB.row - referencePoint.row) + Math.abs(centerB.col - referencePoint.col);
-    
-    return distanceA - distanceB;
-  });
+  return regions.map(region => {
+    const center = getRegionCenter(region);
+    const distance = Math.abs(center.row - referencePoint.row) + Math.abs(center.col - referencePoint.col);
+    return { region, distance };
+  }).sort((a, b) => a.distance - b.distance).map(entry => entry.region);
 }
 
 // 根据大小排序区域（用于最大优先的引导模式）
