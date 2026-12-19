@@ -2,6 +2,7 @@
 
 import React, { useState, useRef, ChangeEvent, DragEvent, useEffect, useMemo, useCallback } from 'react';
 import Script from 'next/script';
+import MaterialsList from '../components/MaterialsList';
 import InstallPWA from '../components/InstallPWA';
 
 // 导入像素化工具和类型
@@ -138,6 +139,9 @@ export default function Home() {
   const [customPaletteSelections, setCustomPaletteSelections] = useState<PaletteSelections>({});
   const [isCustomPaletteEditorOpen, setIsCustomPaletteEditorOpen] = useState<boolean>(false);
   const [isCustomPalette, setIsCustomPalette] = useState<boolean>(false);
+  // An imported CSV is already a quantized grid. Keep its HEX and transparent cells
+  // until the user explicitly changes the mapping settings.
+  const importedPreview = useRef<{ src: string; revision: number; palette: PaletteSelections } | null>(null);
   
   // ++ 新增：下载设置相关状态 ++
   const [isDownloadSettingsOpen, setIsDownloadSettingsOpen] = useState<boolean>(false);
@@ -597,6 +601,7 @@ export default function Home() {
           // 根据mappedPixelData生成合成的originalImageSrc
           const syntheticImageSrc = generateSyntheticImageFromPixelData(mappedPixelData, gridDimensions);
           
+          importedPreview.current = { src: syntheticImageSrc, revision: remapTrigger, palette: customPaletteSelections };
           setOriginalImageSrc(syntheticImageSrc);
           
           // 重置状态
@@ -794,7 +799,7 @@ export default function Home() {
   };
 
   // 修改pixelateImage函数接收模式参数
-  const pixelateImage = (imageSrc: string, detailLevel: number, threshold: number, currentPalette: PaletteColor[], mode: PixelationMode) => {
+  const pixelateImage = (imageSrc: string, detailLevel: number, threshold: number, currentPalette: PaletteColor[], mode: PixelationMode, preserveGrid: boolean, cancelled: () => boolean) => {
     console.log(`Attempting to pixelate with detail: ${detailLevel}, threshold: ${threshold}, mode: ${mode}`);
     const originalCanvas = originalCanvasRef.current;
     const pixelatedCanvas = pixelatedCanvasRef.current;
@@ -805,7 +810,7 @@ export default function Home() {
     if (!originalCtx || !pixelatedCtx) { console.error("Canvas context(s) not found."); return; }
     console.log("Canvas contexts obtained.");
 
-    if (currentPalette.length === 0) {
+    if (!preserveGrid && currentPalette.length === 0) {
         console.error("Cannot pixelate: The selected color palette is empty (likely due to exclusions).");
         alert("错误：当前可用颜色板为空（可能所有颜色都被排除了），无法处理图像。请尝试恢复部分颜色。");
         // Clear previous results visually
@@ -825,6 +830,7 @@ export default function Home() {
     const img = new window.Image();
     
     img.onerror = (error: Event | string) => {
+      if (cancelled()) return;
       console.error("Image loading failed:", error); 
       alert("无法加载图片。");
       setOriginalImageSrc(null); 
@@ -835,6 +841,7 @@ export default function Home() {
     };
     
     img.onload = () => {
+      if (cancelled()) return;
       console.log("Image loaded successfully.");
       const aspectRatio = img.height / img.width;
       const N = detailLevel;
@@ -876,6 +883,11 @@ export default function Home() {
 
       originalCtx.drawImage(img, 0, 0, img.width, img.height);
       console.log("Original image drawn.");
+      if (preserveGrid) {
+        // Resizing clears the preview canvas; request a redraw without re-quantizing.
+        setMappedPixelData(previous => previous ? [...previous] : previous);
+        return;
+      }
 
       // 1. 使用calculatePixelGrid进行初始颜色映射
       console.log("Starting initial color mapping using calculatePixelGrid...");
@@ -1029,16 +1041,21 @@ export default function Home() {
 
   // 修改useEffect中的pixelateImage调用，加入模式参数
   useEffect(() => {
-    if (originalImageSrc && activeBeadPalette.length > 0) {
+    let stale = false;
+    const imported = importedPreview.current;
+    const preserveGrid = !!imported && imported.src === originalImageSrc &&
+      imported.revision === remapTrigger && imported.palette === customPaletteSelections;
+    if (!preserveGrid) importedPreview.current = null;
+    if (originalImageSrc && (preserveGrid || activeBeadPalette.length > 0)) {
        const timeoutId = setTimeout(() => {
-         if (originalImageSrc && originalCanvasRef.current && pixelatedCanvasRef.current && activeBeadPalette.length > 0) {
+         if (originalImageSrc && originalCanvasRef.current && pixelatedCanvasRef.current && (preserveGrid || activeBeadPalette.length > 0)) {
            console.log("useEffect triggered: Processing image due to src, granularity, threshold, palette selection, mode or remap trigger.");
-           pixelateImage(originalImageSrc, granularity, similarityThreshold, activeBeadPalette, pixelationMode);
+           pixelateImage(originalImageSrc, granularity, similarityThreshold, activeBeadPalette, pixelationMode, preserveGrid, () => stale);
          } else {
             console.warn("useEffect check failed inside timeout: Refs or active palette not ready/empty.");
          }
        }, 50);
-       return () => clearTimeout(timeoutId);
+       return () => { stale = true; clearTimeout(timeoutId); };
     } else if (originalImageSrc && activeBeadPalette.length === 0) {
         console.warn("Image selected, but the active palette is empty after exclusions. Cannot process. Clearing preview.");
         const pixelatedCanvas = pixelatedCanvasRef.current;
@@ -2534,6 +2551,8 @@ export default function Home() {
              </button>
             </div>
         )} {/* ++ End of RENDER Enter Manual Mode Button ++ */}
+
+        {mappedPixelData && <MaterialsList grid={mappedPixelData} system={selectedColorSystem} />}
 
         {/* ++ HIDE Download Buttons in manual mode ++ */}
         {!isManualColoringMode && originalImageSrc && mappedPixelData && (

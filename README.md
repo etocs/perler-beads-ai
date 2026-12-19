@@ -436,3 +436,9 @@ npx wrangler pages deploy out --project-name perler-beads
 ## 许可证
 
 Apache 2.0
+
+### 按图纸备料
+
+生成、导入或编辑图纸后，展开「备料清单」查看每个 HEX 的用珠数，并按当前色号体系显示色号。可以选择 0%、5%、10%、15% 备用量，每种颜色分别向上取整；例如两种颜色各需 1 颗时，选 5% 备用后就需各备 2 颗。透明格不计入，未映射的颜色保留 HEX。可下载带 BOM 的 CSV 在 Excel 中查看或打印。备料清单与可重新导入的图纸 CSV 不同；清单不包含像素位置，不能用于还原图纸。
+
+可选浏览器回归：运行 `npm run build` 后，在装有 Python Playwright 及其 Chromium 的测试环境执行 `python tests/materials-browser.py`（也可用 `CHROMIUM_PATH` 指定测试浏览器）。它用本机临时端口打开网页，导入含两个相近色号及一个透明格的图纸，确认没有自动合并近色、把透明格算为白珠，且下载数量与页面一致。
